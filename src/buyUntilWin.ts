@@ -7,7 +7,12 @@ import type {
   WinningNumber,
 } from './lotteryTypes';
 
-export type BuyUntilWinMode = 'any' | 'jackpot';
+export type BuyUntilWinMode = 'any' | 'jackpot' | 'held';
+
+export interface BuyUntilWinPrizeTier {
+  key: string;
+  label: string;
+}
 
 export interface BuyUntilWinMidHit {
   purchaseCount: number;
@@ -32,6 +37,8 @@ export interface BuyUntilWinOptions {
   purchaseLimit: number;
   midHitEnabled: boolean;
   midHitThreshold: number;
+  targetPrizeKey?: string;
+  fixedTicket?: LotteryTicket | null;
 }
 
 export interface BuyUntilWinResult {
@@ -54,6 +61,7 @@ export interface BuyUntilWinRecord {
   playName: string;
   appended: boolean;
   winMode: BuyUntilWinMode;
+  targetPrizeLabel?: string;
   purchaseCount: number;
   totalCost: number;
   totalPrize: number;
@@ -123,6 +131,7 @@ export function createBuyUntilWinRecord(
   appended: boolean,
   winMode: BuyUntilWinMode,
   result: BuyUntilWinResult,
+  targetPrizeLabel = '',
 ): BuyUntilWinRecord {
   const finishedAt = Date.now();
   return {
@@ -132,6 +141,7 @@ export function createBuyUntilWinRecord(
     playName: getPlay(game, playType).name,
     appended,
     winMode,
+    targetPrizeLabel,
     purchaseCount: result.purchaseCount,
     totalCost: result.totalCost,
     totalPrize: result.totalPrize,
@@ -143,6 +153,30 @@ export function createBuyUntilWinRecord(
     winningNumber: result.winningNumber,
     midHits: result.midHits,
   };
+}
+
+export function getBuyUntilWinPrizeTiers(
+  game: LotteryGame,
+  playType: string,
+): BuyUntilWinPrizeTier[] {
+  const play = getPlay(game, playType);
+  const selections = play.zones.map((zone) => (
+    Array.from({ length: zone.max - zone.min + 1 }, (_, index) => zone.min + index)
+      .slice(0, zone.pickMax)
+  ));
+  const sampleTicket: LotteryTicket = {
+    id: 0,
+    lotteryId: game.id,
+    playType: play.id,
+    selections,
+    multiplier: 1,
+    betCount: Math.max(1, game.calculateBetCount(playType, selections)),
+    cost: 0,
+    appended: false,
+  };
+  return game.analyzeTicket(sampleTicket, game.createWinningNumber())
+    .filter((line) => line.unitPrize > 0)
+    .map((line) => ({ key: line.key, label: line.label }));
 }
 
 function hasTopPrize(lines: PrizeLine[], hitLines: PrizeLine[]): boolean {
@@ -158,12 +192,15 @@ export function* simulateBuyUntilWinSteps(
   appended: boolean,
   options: BuyUntilWinOptions,
 ): Generator<BuyUntilWinStep, BuyUntilWinResult, void> {
-  const { winMode, purchaseLimit, midHitEnabled, midHitThreshold } = options;
+  const { winMode, purchaseLimit, midHitEnabled, midHitThreshold, targetPrizeKey, fixedTicket } = options;
+  if (winMode === 'held' && (!fixedTicket || !targetPrizeKey)) {
+    throw new Error('守号模式必须提供守号号码和目标奖级');
+  }
   let totalCost = 0;
   let ticketId = 1;
   const midHits: BuyUntilWinMidHit[] = [];
   for (let purchased = 1; purchased <= purchaseLimit; purchased += 1) {
-    const ticket = game.createRandomTicket(playType, selectedCounts, appended, ticketId);
+    const ticket = fixedTicket ?? game.createRandomTicket(playType, selectedCounts, appended, ticketId);
     ticketId += 1;
     totalCost += ticket.cost;
     const winningNumber = game.createWinningNumber();
@@ -171,7 +208,9 @@ export function* simulateBuyUntilWinSteps(
     const hitLines = lines.filter((line) => line.count > 0);
     if (hitLines.length > 0) {
       const hitAmount = hitLines.reduce((total, line) => total + line.amount, 0);
-      if (winMode === 'any' || hasTopPrize(lines, hitLines)) {
+      const matchedTarget = winMode === 'held'
+        && hitLines.some((line) => line.key === targetPrizeKey);
+      if (winMode === 'any' || hasTopPrize(lines, hitLines) || matchedTarget) {
         return {
           won: true,
           purchaseCount: purchased,

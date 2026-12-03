@@ -5,7 +5,9 @@ import {
   buyUntilWinRecordLimit,
   createBuyUntilWinRecord,
   emptyBuyUntilWinStorage,
+  getBuyUntilWinPrizeTiers,
   simulateBuyUntilWinSteps,
+  type BuyUntilWinMode,
 } from './buyUntilWin';
 import type {
   LotteryGame,
@@ -70,7 +72,7 @@ function createFakeGame(winningSequence: number[]): LotteryGame {
 
 function runSimulation(
   game: LotteryGame,
-  winMode: 'any' | 'jackpot',
+  winMode: BuyUntilWinMode,
   purchaseLimit: number,
   midHitEnabled = false,
   midHitThreshold = 0,
@@ -116,6 +118,33 @@ describe('buy until win simulation', () => {
     expect(capped.purchaseCount).toBe(4);
     expect(capped.totalCost).toBe(8);
     expect(capped.totalPrize).toBe(0);
+  });
+
+  it('keeps the selected ticket until it hits the target prize tier', () => {
+    const game = createFakeGame([2, 3, 1]);
+    const heldTicket = game.createRandomTicket('single', [], false, 99);
+    const iterator = simulateBuyUntilWinSteps(game, 'single', [], false, {
+      winMode: 'held',
+      purchaseLimit: 10,
+      midHitEnabled: false,
+      midHitThreshold: 0,
+      targetPrizeKey: '6',
+      fixedTicket: heldTicket,
+    });
+    let step = iterator.next();
+    while (!step.done) step = iterator.next();
+    expect(step.value.won).toBe(true);
+    expect(step.value.purchaseCount).toBe(3);
+    expect(step.value.totalCost).toBe(6);
+    expect(step.value.totalPrize).toBe(5);
+    expect(step.value.ticket?.id).toBe(99);
+    expect(step.value.prizeLines[0].key).toBe('6');
+
+    const tiers = getBuyUntilWinPrizeTiers(game, 'single');
+    expect(tiers).toEqual([
+      { key: '6', label: '小奖' },
+      { key: '1', label: '一等奖' },
+    ]);
   });
 
   it('records mid-run winning tickets above the configured threshold', () => {

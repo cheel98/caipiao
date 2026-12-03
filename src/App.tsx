@@ -7,6 +7,7 @@ import {
   createBuyUntilWinRecord,
   emptyBuyUntilWinStorage,
   emptyBuyUntilWinStorageMap,
+  getBuyUntilWinPrizeTiers,
   simulateBuyUntilWinSteps,
   type BuyUntilWinMode,
   type BuyUntilWinResult,
@@ -328,6 +329,7 @@ export default function App() {
   const [budgetDraft, setBudgetDraft] = useState('100');
   const [budgetNotice, setBudgetNotice] = useState('');
   const [simulationWinMode, setSimulationWinMode] = useState<BuyUntilWinMode>('any');
+  const [simulationTargetPrizeKey, setSimulationTargetPrizeKey] = useState('');
   const [simulationProgress, setSimulationProgress] = useState<BuyUntilWinStep | null>(null);
   const [simulationStatus, setSimulationStatus] = useState<SimulationStatus>('idle');
   const [midHitEnabled, setMidHitEnabled] = useState(true);
@@ -433,6 +435,20 @@ export default function App() {
   const midHitThreshold = Number.isFinite(midHitThresholdValue) && midHitThresholdValue > 0
     ? Math.floor(midHitThresholdValue)
     : 0;
+  const prizeTiers = getBuyUntilWinPrizeTiers(game, state.playType);
+  const activeTargetPrizeKey = prizeTiers.some((tier) => tier.key === simulationTargetPrizeKey)
+    ? simulationTargetPrizeKey
+    : prizeTiers[0]?.key ?? '';
+  const selectedPrizeTier = prizeTiers.find((tier) => tier.key === activeTargetPrizeKey);
+  const heldTicket = simulationWinMode === 'held'
+    ? game.createManualTicket(
+      state.playType,
+      state.selections,
+      state.appended,
+      state.tickets.length + 1,
+    )
+    : null;
+  const canRunHeldTicket = Boolean(heldTicket && selectedPrizeTier);
 
   const stopSimulationFrame = () => {
     cancelAnimationFrame(simulationFrame.current);
@@ -457,6 +473,7 @@ export default function App() {
       state.appended,
       simulationWinMode,
       result,
+      selectedPrizeTier?.label ?? '',
     );
     setAppState((current) => {
       if (!current) return current;
@@ -485,9 +502,9 @@ export default function App() {
 
   const runBuyUntilWin = () => {
     if (simulationIterator.current) return;
-    const purchaseLimit = simulationWinMode === 'jackpot'
-      ? buyUntilWinJackpotPurchaseLimit
-      : buyUntilWinAnyPurchaseLimit;
+    const purchaseLimit = simulationWinMode === 'any'
+      ? buyUntilWinAnyPurchaseLimit
+      : buyUntilWinJackpotPurchaseLimit;
     const iterator = simulateBuyUntilWinSteps(
       game,
       state.playType,
@@ -498,6 +515,8 @@ export default function App() {
         purchaseLimit,
         midHitEnabled,
         midHitThreshold,
+        targetPrizeKey: activeTargetPrizeKey,
+        fixedTicket: heldTicket,
       },
     );
     simulationIterator.current = iterator;
@@ -1045,10 +1064,58 @@ export default function App() {
               >
                 一等奖即停
               </button>
+              <button
+                className={simulationWinMode === 'held' ? 'active' : ''}
+                disabled={isSimulating}
+                onClick={() => {
+                  cancelSimulation();
+                  setSimulationWinMode('held');
+                  updateLottery(activeId, (current) => ({
+                    ...current,
+                    purchaseMode: 'manual',
+                  }));
+                }}
+                type="button"
+              >
+                守号即停
+              </button>
             </div>
             <p className="budget-help">
-              按当前玩法「{play.name}」{state.appended ? '追加投注' : '不追加'}随机购票；“一等奖即停”只在命中最高奖金档位时停止，大盘玩法可能耗时较长。
+              {simulationWinMode === 'held'
+                ? `按当前玩法「${play.name}」${state.appended ? '追加投注' : '不追加'}每期购买同一组号码，命中所选奖级后停止。`
+                : `按当前玩法「${play.name}」${state.appended ? '追加投注' : '不追加'}随机购票；“一等奖即停”只在命中最高奖金档位时停止，大盘玩法可能耗时较长。`}
             </p>
+            {simulationWinMode === 'held' && (
+              <div className="held-setup">
+                <label className="held-tier-picker">
+                  <span>目标奖级</span>
+                  <select
+                    disabled={isSimulating || prizeTiers.length === 0}
+                    onChange={(event) => setSimulationTargetPrizeKey(event.target.value)}
+                    value={activeTargetPrizeKey}
+                  >
+                    {prizeTiers.map((tier) => (
+                      <option key={tier.key} value={tier.key}>{tier.label}</option>
+                    ))}
+                  </select>
+                </label>
+                {heldTicket
+                  ? (
+                    <div className="held-ticket-preview">
+                      <span>守号号码</span>
+                      <NumberDisplay
+                        groups={heldTicket.selections}
+                        styles={createTicketStyles(game, heldTicket)}
+                      />
+                    </div>
+                  )
+                  : (
+                    <p className="held-setup-note">
+                      请在上方「自选号码」中选出一注有效守号号码。
+                    </p>
+                  )}
+              </div>
+            )}
             <div className="simulation-midhit-toggle">
               <label className="append-toggle">
                 <input
@@ -1077,7 +1144,7 @@ export default function App() {
             <div className="simulation-actions">
               <button
                 className="draw-button"
-                disabled={isSimulating}
+                disabled={isSimulating || (simulationWinMode === 'held' && !canRunHeldTicket)}
                 onClick={runBuyUntilWin}
                 type="button"
               >
@@ -1085,6 +1152,8 @@ export default function App() {
                   ? '正在模拟…'
                   : simulationStatus === 'paused'
                   ? '已暂停'
+                  : simulationWinMode === 'held'
+                  ? `开始守号（中${selectedPrizeTier?.label ?? '指定奖级'}即停）`
                   : simulationWinMode === 'jackpot'
                   ? '开始模拟（买到一等奖为止）'
                   : '开始模拟（买到任意奖为止）'}
@@ -1119,13 +1188,13 @@ export default function App() {
             </div>
             {isSimulating && simulationProgress && (
               <p className="simulation-progress">
-                {simulationStatus === 'paused' ? '已暂停：' : '模拟中：'}已随机购买 {formatNumber(simulationProgress.purchased)} 张，已花费 ¥{formatNumber(simulationProgress.totalCost)}……
+                {simulationStatus === 'paused' ? '已暂停：' : '模拟中：'}已{simulationWinMode === 'held' ? '守号购买' : '随机购买'} {formatNumber(simulationProgress.purchased)} 张，已花费 ¥{formatNumber(simulationProgress.totalCost)}……
               </p>
             )}
             {simulationProgress?.ticket && simulationProgress?.winningNumber && (
               <div className="simulation-live">
                 <div className="simulation-ticket">
-                  <span>当前随机号码（第 {formatNumber(simulationProgress.purchased)} 张）</span>
+                  <span>{simulationWinMode === 'held' ? '守号号码' : '当前随机号码'}（第 {formatNumber(simulationProgress.purchased)} 张）</span>
                   {simulationProgress.ticket.selections.some((values) => values.length > 0)
                     ? (
                       <NumberDisplay
@@ -1204,7 +1273,11 @@ export default function App() {
                         <div>
                           <strong>
                             {record.won
-                              ? `已中奖 · ${record.winMode === 'jackpot' ? '一等奖' : '任意奖'}`
+                              ? `已中奖 · ${record.winMode === 'jackpot'
+                                ? '一等奖'
+                                : record.winMode === 'held'
+                                ? record.targetPrizeLabel ?? '守号奖级'
+                                : '任意奖'}`
                               : record.hitPurchaseLimit
                               ? `达到上限仍未中奖（上限 ${formatNumber(record.purchaseLimit)} 张）`
                               : '未中奖'}

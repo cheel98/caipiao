@@ -120,7 +120,7 @@ function normalizeState(lotteryId: LotteryId, value: unknown): LotteryState {
 }
 
 function isBuyUntilWinMode(value: unknown): value is BuyUntilWinMode {
-  return value === 'any' || value === 'jackpot';
+  return value === 'any' || value === 'jackpot' || value === 'held';
 }
 
 function normalizeCount(value: unknown): number {
@@ -160,6 +160,7 @@ function normalizeBuyUntilWinRecord(
     playName: typeof record.playName === 'string' ? record.playName : record.playType,
     appended: Boolean(record.appended),
     winMode: isBuyUntilWinMode(record.winMode) ? record.winMode : 'any',
+    targetPrizeLabel: typeof record.targetPrizeLabel === 'string' ? record.targetPrizeLabel : undefined,
     purchaseCount,
     totalCost: normalizeCount(record.totalCost),
     totalPrize: normalizeCount(record.totalPrize),
